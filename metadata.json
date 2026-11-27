@@ -1,0 +1,6 @@
+{
+  "name": "Seraphim Commerce – Storefront & Inventory Engine",
+  "description": "Curated architectural storefront, real-time inventory tracking, multi-step checkout, and role-based commerce administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
