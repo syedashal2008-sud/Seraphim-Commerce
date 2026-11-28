@@ -1,27 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard.tsx';
-import { AuthModal } from './components/AuthModal.tsx';
-import { CartDrawer } from './components/CartDrawer.tsx';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { CatalogSection } from './components/CatalogSection.tsx';
-import { CheckoutModal } from './components/CheckoutModal.tsx';
 import { Footer } from './components/Footer.tsx';
 import { Header, type AppView } from './components/Header.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
-import { OrdersView } from './components/OrdersView.tsx';
-import { ProductDetailModal } from './components/ProductDetailModal.tsx';
-import { WishlistView } from './components/WishlistView.tsx';
-import { api, setAuthToken } from './lib/api.ts';
+import { api, getCategoriesSync, getProductsSync, setAuthToken } from './lib/api.ts';
 import type { CartItem, Category, Order, Product, User } from './shared/types.ts';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard })),
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal.tsx').then((m) => ({ default: m.AuthModal })),
+);
+const CartDrawer = lazy(() =>
+  import('./components/CartDrawer.tsx').then((m) => ({ default: m.CartDrawer })),
+);
+const CheckoutModal = lazy(() =>
+  import('./components/CheckoutModal.tsx').then((m) => ({ default: m.CheckoutModal })),
+);
+const OrdersView = lazy(() =>
+  import('./components/OrdersView.tsx').then((m) => ({ default: m.OrdersView })),
+);
+const ProductDetailModal = lazy(() =>
+  import('./components/ProductDetailModal.tsx').then((m) => ({ default: m.ProductDetailModal })),
+);
+const WishlistView = lazy(() =>
+  import('./components/WishlistView.tsx').then((m) => ({ default: m.WishlistView })),
+);
 
 export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('storefront');
   const [user, setUser] = useState<User | null>(null);
 
-  // Catalog & Filters
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [allActiveProducts, setAllActiveProducts] = useState<Product[]>([]);
-  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  // Synchronous initial state for instant first paint (zero startup delay)
+  const [categories, setCategories] = useState<Category[]>(() => getCategoriesSync());
+  const [allActiveProducts, setAllActiveProducts] = useState<Product[]>(() =>
+    getProductsSync({ sort: 'featured' }),
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
@@ -45,46 +60,38 @@ export default function App() {
     window.setTimeout(() => setToastMessage(null), 2800);
   }, []);
 
-  const fetchCategoriesAndAll = useCallback(async () => {
-    try {
-      const [catRes, allRes] = await Promise.all([
-        api.getCategories(),
-        api.getProducts({ sort: 'featured' }),
-      ]);
-      setCategories(catRes.categories);
-      setAllActiveProducts(allRes.products);
-    } catch (err) {
-      console.error('Failed to load catalog metadata:', err);
-    }
+  const refreshCatalog = useCallback(() => {
+    setCategories(getCategoriesSync());
+    setAllActiveProducts(getProductsSync({ sort: 'featured' }));
   }, []);
 
-  const fetchFilteredCatalog = useCallback(async () => {
-    setCatalogLoading(true);
-    try {
-      const res = await api.getProducts({
-        search: searchQuery,
-        category: selectedCategory,
-        sort: sortBy,
-        inStock: inStockOnly,
-      });
-      setCatalogProducts(res.products);
-    } catch (err) {
-      console.error('Failed to load products:', err);
-    } finally {
-      setCatalogLoading(false);
-    }
-  }, [searchQuery, selectedCategory, sortBy, inStockOnly]);
+  const catalogProducts = useMemo(() => {
+    const search = searchQuery.trim().toLowerCase();
+    let list = allActiveProducts.filter((p) => {
+      if (selectedCategory !== 'all' && p.categorySlug !== selectedCategory) return false;
+      if (inStockOnly && p.stock <= 0) return false;
+      if (search) {
+        const match =
+          p.name.toLowerCase().includes(search) ||
+          p.sku.toLowerCase().includes(search) ||
+          p.shortDescription.toLowerCase().includes(search) ||
+          p.materials.toLowerCase().includes(search) ||
+          p.categoryName.toLowerCase().includes(search);
+        if (!match) return false;
+      }
+      return true;
+    });
 
-  useEffect(() => {
-    fetchCategoriesAndAll();
-  }, [fetchCategoriesAndAll]);
+    list = list.slice().sort((a, b) => {
+      if (sortBy === 'price_asc') return a.priceCents - b.priceCents || a.id - b.id;
+      if (sortBy === 'price_desc') return b.priceCents - a.priceCents || a.id - b.id;
+      if (sortBy === 'newest') return b.id - a.id;
+      if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
+      return Number(b.featured) - Number(a.featured) || a.id - b.id;
+    });
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      fetchFilteredCatalog();
-    }, 140);
-    return () => window.clearTimeout(timer);
-  }, [fetchFilteredCatalog]);
+    return list;
+  }, [allActiveProducts, searchQuery, selectedCategory, sortBy, inStockOnly]);
 
   const handleAuthenticated = async (authedUser: User, token: string) => {
     setAuthToken(token);
@@ -100,7 +107,6 @@ export default function App() {
     }
     notify(`Signed in as ${authedUser.name}`);
 
-    // Sync local wishlist items with database wishlist if customer has an ID
     if (authedUser.id > 0) {
       try {
         for (const pid of wishlistIds) {
@@ -209,16 +215,16 @@ export default function App() {
           await api.addToWishlist(productId);
         }
       } catch {
-        // Keep optimistic state if network fails
+        // Keep optimistic state
       }
     }
     notify(isCurrentlySaved ? 'Removed from wishlist' : 'Saved to wishlist');
   };
 
-  const handleOrderSuccess = async (order: Order) => {
+  const handleOrderSuccess = (order: Order) => {
     setCartItems([]);
     setSessionOrders((prev) => [order, ...prev]);
-    await Promise.all([fetchCategoriesAndAll(), fetchFilteredCatalog()]);
+    refreshCatalog();
   };
 
   const wishlistProducts = useMemo(
@@ -271,7 +277,7 @@ export default function App() {
             <CatalogSection
               products={catalogProducts}
               categories={categories}
-              loading={catalogLoading}
+              loading={false}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               selectedCategory={selectedCategory}
@@ -331,41 +337,46 @@ export default function App() {
           </>
         )}
 
-        {currentView === 'wishlist' && (
-          <WishlistView
-            products={wishlistProducts}
-            onBackToCatalog={() => setCurrentView('storefront')}
-            onSelectProduct={setSelectedProduct}
-            onMoveToBag={(p) => handleAddToCart(p, 1)}
-            onRemoveFromWishlist={handleToggleWishlist}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-7xl px-4 py-16 text-sm text-[#6B6963] sm:px-6 lg:px-8">
+              Loading view...
+            </div>
+          }
+        >
+          {currentView === 'wishlist' && (
+            <WishlistView
+              products={wishlistProducts}
+              onBackToCatalog={() => setCurrentView('storefront')}
+              onSelectProduct={setSelectedProduct}
+              onMoveToBag={(p) => handleAddToCart(p, 1)}
+              onRemoveFromWishlist={handleToggleWishlist}
+            />
+          )}
 
-        {currentView === 'orders' && (
-          <OrdersView
-            user={user}
-            recentSessionOrders={sessionOrders}
-            onBackToCatalog={() => setCurrentView('storefront')}
-            onOpenAuth={() => {
-              setAuthInitialMode('login');
-              setAuthModalOpen(true);
-            }}
-          />
-        )}
+          {currentView === 'orders' && (
+            <OrdersView
+              user={user}
+              recentSessionOrders={sessionOrders}
+              onBackToCatalog={() => setCurrentView('storefront')}
+              onOpenAuth={() => {
+                setAuthInitialMode('login');
+                setAuthModalOpen(true);
+              }}
+            />
+          )}
 
-        {currentView === 'admin' && (
-          <AdminDashboard
-            user={user}
-            onRequireAdminAuth={() => {
-              setAuthInitialMode('admin');
-              setAuthModalOpen(true);
-            }}
-            onCatalogMutated={() => {
-              fetchCategoriesAndAll();
-              fetchFilteredCatalog();
-            }}
-          />
-        )}
+          {currentView === 'admin' && (
+            <AdminDashboard
+              user={user}
+              onRequireAdminAuth={() => {
+                setAuthInitialMode('admin');
+                setAuthModalOpen(true);
+              }}
+              onCatalogMutated={refreshCatalog}
+            />
+          )}
+        </Suspense>
       </div>
 
       <Footer
@@ -379,45 +390,55 @@ export default function App() {
         }}
       />
 
-      {/* Interactive Modals & Drawers */}
-      <ProductDetailModal
-        product={selectedProduct}
-        isWishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
-        isAdmin={user?.role === 'admin'}
-        onClose={() => setSelectedProduct(null)}
-        onAddToCart={handleAddToCart}
-        onToggleWishlist={handleToggleWishlist}
-      />
+      {/* Lazy-mounted Interactive Modals & Drawers */}
+      <Suspense fallback={null}>
+        {selectedProduct && (
+          <ProductDetailModal
+            product={selectedProduct}
+            isWishlisted={wishlistIds.includes(selectedProduct.id)}
+            isAdmin={user?.role === 'admin'}
+            onClose={() => setSelectedProduct(null)}
+            onAddToCart={handleAddToCart}
+            onToggleWishlist={handleToggleWishlist}
+          />
+        )}
 
-      <CartDrawer
-        open={cartOpen}
-        items={cartItems}
-        onClose={() => setCartOpen(false)}
-        onUpdateQuantity={handleUpdateCartQuantity}
-        onRemoveItem={handleRemoveCartItem}
-        onProceedToCheckout={() => {
-          setCartOpen(false);
-          setCheckoutOpen(true);
-        }}
-      />
+        {cartOpen && (
+          <CartDrawer
+            open={cartOpen}
+            items={cartItems}
+            onClose={() => setCartOpen(false)}
+            onUpdateQuantity={handleUpdateCartQuantity}
+            onRemoveItem={handleRemoveCartItem}
+            onProceedToCheckout={() => {
+              setCartOpen(false);
+              setCheckoutOpen(true);
+            }}
+          />
+        )}
 
-      <CheckoutModal
-        open={checkoutOpen}
-        items={cartItems}
-        user={user}
-        onClose={() => setCheckoutOpen(false)}
-        onOrderSuccess={handleOrderSuccess}
-      />
+        {checkoutOpen && (
+          <CheckoutModal
+            open={checkoutOpen}
+            items={cartItems}
+            user={user}
+            onClose={() => setCheckoutOpen(false)}
+            onOrderSuccess={handleOrderSuccess}
+          />
+        )}
 
-      <AuthModal
-        open={authModalOpen}
-        user={user}
-        initialMode={authInitialMode}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={handleAuthenticated}
-        onSignOut={handleSignOut}
-        onOpenAdminDashboard={() => setCurrentView('admin')}
-      />
+        {authModalOpen && (
+          <AuthModal
+            open={authModalOpen}
+            user={user}
+            initialMode={authInitialMode}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthenticated={handleAuthenticated}
+            onSignOut={handleSignOut}
+            onOpenAdminDashboard={() => setCurrentView('admin')}
+          />
+        )}
+      </Suspense>
 
       {/* Subtle Floating Feedback */}
       {toastMessage && (

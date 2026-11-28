@@ -1,4 +1,5 @@
 import { ArrowRight } from 'lucide-react';
+import heroAtelierImg from '../assets/images/hero_seraphim_atelier_1795810950014.jpg';
 
 interface HeroSectionProps {
   onExploreCatalog: () => void;
@@ -55,9 +56,11 @@ export function HeroSection({ onExploreCatalog, totalProducts }: HeroSectionProp
         {/* Right full-bleed architectural photography */}
         <div className="relative min-h-[300px] bg-[#ECE8DF] lg:col-span-7 lg:min-h-[520px]">
           <img
-            src="/src/assets/images/hero_seraphim_atelier_1795810950014.jpg"
+            src={heroAtelierImg}
             alt="Seraphim architectural travertine console with brushed bronze table lamp and stoneware vessel"
             referrerPolicy="no-referrer"
+            fetchPriority="high"
+            decoding="sync"
             className="h-full w-full object-cover lg:h-full"
           />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent lg:bg-gradient-to-r lg:from-black/10 lg:via-transparent lg:to-transparent" />

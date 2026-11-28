@@ -146,6 +146,8 @@ export function ProductVisual({ imageUrl, svgMotif, name, className = '' }: Prod
         src={imageUrl}
         alt={name}
         referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
       />

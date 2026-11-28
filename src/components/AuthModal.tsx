@@ -26,11 +26,6 @@ export function AuthModal({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [passcode, setPasscode] = useState('');
-  const [adminStatus, setAdminStatus] = useState<{
-    configured: boolean;
-    usesEnvPasscode: boolean;
-  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,18 +34,8 @@ export function AuthModal({
       setMode(initialMode);
       setError(null);
       setPassword('');
-      setPasscode('');
     }
   }, [open, initialMode]);
-
-  useEffect(() => {
-    if (open) {
-      api
-        .getAdminStatus()
-        .then(setAdminStatus)
-        .catch(() => setAdminStatus({ configured: true, usesEnvPasscode: false }));
-    }
-  }, [open, mode]);
 
   if (!open) return null;
 
@@ -68,41 +53,15 @@ export function AuthModal({
         onAuthenticated(res.user, res.token);
         onClose();
       } else if (mode === 'admin') {
-        if (adminStatus && !adminStatus.configured && !adminStatus.usesEnvPasscode) {
-          try {
-            const res = await api.setupAdmin({
-              name: name.trim(),
-              email: email.trim(),
-              password,
-            });
-            onAuthenticated(res.user, res.token);
-            onClose();
-          } catch (setupErr) {
-            const freshStatus = await api.getAdminStatus().catch(() => ({
-              configured: true,
-              usesEnvPasscode: false,
-            }));
-            setAdminStatus(freshStatus);
-            if (freshStatus.configured && !freshStatus.usesEnvPasscode) {
-              const loginRes = await api.adminLogin({ email: email.trim(), password });
-              onAuthenticated(loginRes.user, loginRes.token);
-              onClose();
-              return;
-            }
-            throw setupErr;
-          }
-        } else if (adminStatus?.usesEnvPasscode) {
-          const res = await api.adminLogin({ passcode });
-          onAuthenticated(res.user, res.token);
-          onClose();
-        } else {
-          const res = await api.adminLogin({ email: email.trim(), password });
-          onAuthenticated(res.user, res.token);
-          onClose();
-        }
+        const res = await api.adminLogin({
+          email: email.trim() || 'admin@seraphim.com',
+          password,
+        });
+        onAuthenticated(res.user, res.token);
+        onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setLoading(false);
     }
@@ -113,7 +72,7 @@ export function AuthModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Account Authentication"
+      aria-label="Account"
       onClick={onClose}
     >
       <div
@@ -228,18 +187,12 @@ export function AuthModal({
               <h2 className="font-serif text-2xl font-medium text-[#141413]">
                 {mode === 'login' && 'Welcome Back'}
                 {mode === 'register' && 'Create Client Account'}
-                {mode === 'admin' &&
-                  (adminStatus && !adminStatus.configured && !adminStatus.usesEnvPasscode
-                    ? 'Initialize Store Administrator'
-                    : 'Administrator Sign In')}
+                {mode === 'admin' && 'Administrator Console'}
               </h2>
               <p className="mt-1 text-xs text-[#6B6963]">
                 {mode === 'login' && 'Access your saved wishlist and order history.'}
                 {mode === 'register' && 'Register to track orders and save editions across sessions.'}
-                {mode === 'admin' &&
-                  (adminStatus && !adminStatus.configured && !adminStatus.usesEnvPasscode
-                    ? 'Set up the primary store administrator credentials to unlock inventory & order management.'
-                    : 'Sign in with your administrator credentials.')}
+                {mode === 'admin' && 'Sign in to manage products, categories, inventory, and fulfillment.'}
               </p>
             </div>
 
@@ -253,66 +206,45 @@ export function AuthModal({
             )}
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-              {mode === 'admin' && adminStatus?.usesEnvPasscode ? (
+              {mode === 'register' && (
                 <div>
-                  <label className="block text-xs font-medium text-[#44403C]">
-                    Administrator Passcode
-                  </label>
+                  <label className="block text-xs font-medium text-[#44403C]">Full Name</label>
                   <input
-                    type="password"
+                    type="text"
                     required
-                    value={passcode}
-                    onChange={(e) => setPasscode(e.target.value)}
-                    placeholder="Enter server passcode"
+                    minLength={2}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Clara Lindqvist"
                     className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
                   />
                 </div>
-              ) : (
-                <>
-                  {(mode === 'register' ||
-                    (mode === 'admin' && adminStatus && !adminStatus.configured)) && (
-                    <div>
-                      <label className="block text-xs font-medium text-[#44403C]">Full Name</label>
-                      <input
-                        type="text"
-                        required
-                        minLength={2}
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder={mode === 'admin' ? 'Atelier Director' : 'Clara Lindqvist'}
-                        className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-medium text-[#44403C]">
-                      Email Address
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={mode === 'admin' ? 'admin@seraphim.atelier' : 'clara@studio.com'}
-                      className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[#44403C]">Password</label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 8 characters"
-                      className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
-                    />
-                  </div>
-                </>
               )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#44403C]">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={mode === 'admin' ? 'admin@seraphim.com' : 'clara@studio.com'}
+                  className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#44403C]">Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                  className="mt-1.5 w-full rounded-md border border-[#DED9CE] bg-white px-3.5 py-2.5 text-sm focus:border-[#141413] focus:outline-none"
+                />
+              </div>
 
               <button
                 type="submit"
@@ -322,14 +254,12 @@ export function AuthModal({
                 {mode === 'admin' && <Shield className="h-4 w-4" aria-hidden="true" />}
                 <span>
                   {loading
-                    ? 'Verifying...'
+                    ? 'Signing In...'
                     : mode === 'register'
                       ? 'Create Account'
                       : mode === 'login'
                         ? 'Sign In'
-                        : adminStatus && !adminStatus.configured && !adminStatus.usesEnvPasscode
-                          ? 'Claim & Initialize Admin'
-                          : 'Sign In to Admin Console'}
+                        : 'Open Admin Console'}
                 </span>
               </button>
             </form>
